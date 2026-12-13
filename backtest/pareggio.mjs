@@ -7,11 +7,12 @@
 import fs from 'node:fs'; import { createRequire } from 'node:module';
 import { rd, sleep } from './lib.mjs';
 import { CLASSI, MSTF, carica } from './daydata.mjs';
-const { prep, AG } = createRequire(import.meta.url)('../docs/dayagents.js');
+const { prep, AG, simulate } = createRequire(import.meta.url)('../docs/dayagents.js');
+let DAY = null; try { DAY = JSON.parse(fs.readFileSync('risultati/day.json', 'utf8')) } catch (e) { }
 const CAP0 = 1000, RISK = 0.005, MAXO = 4, DAYSTOP = 0.01, TF = '1h', MS = MSTF[TF];
 const COSTO = { cripto: 0.0010, forex: 0.00012, oroindici: 0.0004 }; // andata e ritorno, in frazione del prezzo
 const SYN = process.env.SYN === '1';
-const EXITS = []; for (const sd of [0.75, 1, 1.5, 2]) for (const td of [0, 1, 2]) for (const tp2 of [0, 2, 3, 4]) for (const hrs of [0, 1]) if (!(td === 0 && tp2 === 0) || true) EXITS.push({ sd, td, tp2, hrs });
+const EXITS = []; for (const sd of [0.75, 1, 1.5, 2, 3]) for (const td of [0, 1, 2]) for (const tp2 of [0, 2, 3, 4]) for (const hrs of [0, 1]) if (!(td === 0 && tp2 === 0) || true) EXITS.push({ sd, td, tp2, hrs });
 
 export function simula(K, sig, x, o = {}) {
   const c0 = o.cost ?? 0.0005, delay = o.delay || 0, T = [], n = K.n; let busy = -1, open = null;
@@ -99,10 +100,22 @@ for (const C of CLASSI) {
       prova: slim(c.is), verifica: slim(oos), costiDoppi: slim(c2), ritardo1: slim(d1), senzaMigliore: slim(sb), perMercato,
       grafico: { curva: oos.curva.filter((_, k, A) => k % Math.max(1, Math.floor(A.length / 300)) === 0 || k === A.length - 1), mesi: oos.mesi, curvaTutto: tutto.curva.filter((_, k, A) => k % Math.max(1, Math.floor(A.length / 400)) === 0 || k === A.length - 1), mesiTutto: tutto.mesi } })
   }
+  // confronto onesto: gli agenti day trading gia' promossi/in prova, con la loro uscita classica e con l'uscita "guadagni o pareggio"
+  const confronto = [];
+  for (const A of (DAY?.classi?.find(z => z.id == C.id)?.agenti || []).filter(a => a.stato != 'a riposo' && a.tf == TF && a.par)) {
+    const sigs = S.map(s => AG[A.agente].sig(s.K, A.par)), Tc = [];
+    S.forEach((s, k) => Tc.push(...simulate(s.K, sigs[k], A.uscita, { cost, ix: s.q }).T.map(r => [r[0], r[1], r[2], r[3], r[4], r[2] <= -0.99 ? 'stop' : r[2] > 0 ? 'protetta' : 'fineGiornata', 0])));
+    Tc.sort((u, v) => u[0] - v[0]);
+    let bestP = null; for (const x of EXITS) { const T = []; S.forEach((s, k) => T.push(...simula(s.K, sigs[k], x, { cost, ix: s.q }).T)); T.sort((u, v) => u[0] - v[0]); const is = portafoglio(T, t0, tc); if (is.n < 30) continue; const sc = is.cagr / Math.max(-is.dd, 0.03); if (!bestP || sc > bestP.sc) bestP = { x, T, sc } }
+    const cl = portafoglio(Tc, tc, t1), pa = bestP ? portafoglio(bestP.T, tc, t1) : null;
+    confronto.push({ agente: A.agente, nome: AG[A.agente].nome, regola: AG[A.agente].desc(A.par), statoDay: A.stato, uscitaClassica: A.uscita, classica: slim(cl), uscitaPareggio: bestP?.x || null, pareggio: pa ? slim(pa) : null,
+      grafico: { classica: cl.curva.filter((_, k, X) => k % Math.max(1, Math.floor(X.length / 300)) === 0 || k === X.length - 1), mesiClassica: cl.mesi, pareggio: pa ? pa.curva.filter((_, k, X) => k % Math.max(1, Math.floor(X.length / 300)) === 0 || k === X.length - 1) : [] } })
+  }
   const rank = s => ({ promosso: 0, 'in prova': 1, 'a riposo': 2 })[s.stato];
   scelti.sort((u, v) => rank(u) - rank(v) || v.verifica.cagr - u.verifica.cagr);
-  out.classi.push({ id: C.id, nome: C.nome, costo: cost, mercati: S.map(s => s.m.nome), dati: { da: new Date(t0).toISOString().slice(0, 10), a: new Date(t1).toISOString().slice(0, 10), spezzaIl: new Date(tc).toISOString().slice(0, 10), barre: S[0].K.n }, combinazioni: cand.length, setup: scelti });
+  out.classi.push({ id: C.id, nome: C.nome, costo: cost, mercati: S.map(s => s.m.nome), dati: { da: new Date(t0).toISOString().slice(0, 10), a: new Date(t1).toISOString().slice(0, 10), spezzaIl: new Date(tc).toISOString().slice(0, 10), barre: S[0].K.n }, combinazioni: cand.length, setup: scelti, confronto });
 }
 if (!SYN) { fs.mkdirSync('risultati', { recursive: true }); fs.writeFileSync('risultati/pareggio.json', JSON.stringify(out)) }
 for (const c of out.classi) { console.log('==', c.id, c.errore || '', c.combinazioni || '', JSON.stringify(c.dati || {})); for (const s of c.setup || []) console.log(s.stato.padEnd(9), s.agente.padEnd(6), JSON.stringify(s.par), JSON.stringify(s.uscita), `| OOS cagr ${s.verifica.cagr} dd ${s.verifica.dd} n ${s.verifica.n} avgR ${s.verifica.avgR} +1R ${s.verifica.arrivaA1R} giorni+ ${s.verifica.giorniPos} mesi+ ${s.verifica.mesiPos} peggiorG ${s.verifica.peggiorGiorno} | ok ${s.passati}/5`) }
+for (const c of out.classi) for (const q of c.confronto || []) console.log('CONFRONTO', c.id, q.agente, 'classica', JSON.stringify(q.classica), 'pareggio', JSON.stringify(q.pareggio), JSON.stringify(q.uscitaPareggio));
 console.log(out.log)
