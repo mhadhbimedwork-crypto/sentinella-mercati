@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0e1420">
-<title>Sentinella Mercati</title><meta name="version" content="2026-12-13.1">
+<title>Sentinella Mercati</title><meta name="version" content="2026-12-13.2">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
 /* Layout: banda di controllo in alto, poi colonna segnali (larga) + colonna agenti/diario; tutto impilato su telefono */
@@ -178,7 +178,7 @@ section{border-radius:14px}
 .lb .pxm{position:absolute;top:26px;width:12px;height:26px;border-radius:4px;background:var(--fg);transform:translateX(-6px);box-shadow:0 0 0 2px var(--panel)}
 
 .kpi{min-width:0;overflow-wrap:anywhere}
-#sck{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+#sck{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}#cmb .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}#cmb .kpi b{font-size:16px}#cmb .kpi small{white-space:normal}
 .obar{display:flex;height:22px;border-radius:6px;overflow:hidden;margin:6px 0 4px;font:600 11px var(--mono)}
 .obar span{display:flex;align-items:center;justify-content:center;color:#0b0f17;white-space:nowrap;overflow:hidden}
 .obar .o1{background:var(--dn)}.obar .o2{background:var(--up)}.obar .o3{background:var(--acc)}
@@ -238,6 +238,7 @@ section{border-radius:14px}
     <section data-pg="sicuri"><h2>Metodi a basso rischio <span class="sm mut" id="scat"></span></h2><p class="sm mut" style="margin:0 0 10px">Tre metodi che non scommettono sulla direzione del mercato, provati su dati reali con costi reali, capitale di partenza 1.000 €. Le regole sono scelte sul primo 60% dei dati e giudicate sul 40% mai visto: i numeri grandi qui sotto sono quelli del periodo mai visto.</p><div class="kpis" id="sck"></div><div id="scv"></div></section>
     <section data-pg="sicuri"><h2>1 · Guadagni o pareggio</h2><p class="sm mut" style="margin:0 0 8px">Ingresso su livelli precisi in giornata. A +1R si chiude metà e lo stop va a pareggio: da lì l'operazione non può più perdere. Tutto chiuso entro fine giornata, niente swap.</p><div class="chips" id="pgc"></div><div id="pgb"><div class="empty">In attesa dei risultati…</div></div></section>
     <section data-pg="sicuri"><h2>2 · Arbitraggio del funding <span class="sm mut" id="fdat"></span></h2><p class="sm mut" style="margin:0 0 8px">Compri la moneta a pronti e vendi lo stesso importo sul future perpetuo: il prezzo si annulla e incassi il funding ogni 8 ore.</p><div id="fdb"><div class="empty">In attesa dei risultati…</div></div></section>
+    <section data-pg="sicuri"><h2>Le due insieme: funding + range di apertura</h2><div id="cmb"><div class="empty">In attesa dei risultati…</div></div></section>
     <section data-pg="sicuri"><h2>3 · Coppie (arbitraggio statistico)</h2><p class="sm mut" style="margin:0 0 8px">Quando due mercati legati si allontanano troppo, compri quello rimasto indietro e vendi quello andato avanti; chiudi quando tornano vicini o a fine giornata.</p><div id="cpb"><div class="empty">In attesa dei risultati…</div></div></section>
     <section data-pg="day"><h2>Day trading <span class="sm mut" id="dayat"></span></h2><p class="sm mut" style="margin:0 0 8px">Operazioni aperte e chiuse nella stessa giornata (UTC), sia al rialzo sia al ribasso, su cripto, forex maggiori, oro, argento e indici con dati reali a 15 minuti e 1 ora. Nove agenti per mercato provano ciascuno una regola diversa; entrano in gioco solo quelli che superano le prove sul periodo mai visto, con costi da futures (cripto 0,14%, forex 0,012%, oro e indici 0,04% per operazione). Non invia ordini: ti dice cosa farebbe.</p><div id="dayst"><div class="empty">In attesa dei dati…</div></div></section>
     <section data-pg="day"><h2>Segnali day trading dal vivo <span class="sm mut" id="daysat"></span></h2><div id="daysg"><div class="empty">In attesa dei dati…</div></div><div class="chips" id="dayc"></div><canvas id="daycv" class="cht" role="img" aria-label="Grafico a 15 minuti"></canvas><p class="sm mut" id="dayleg" style="margin:6px 0 0"></p></section>
@@ -814,7 +815,7 @@ if(en&&far)h+=`<div class="zl up" style="left:${Math.min(X(far.v),X(en.v))}%;wid
 const S=[...L].sort((a,b)=>a.v-b.v);S.forEach((m,i)=>{const dp=(m.v/px-1),x=X(m.v);h+=`<div class="mk ${m.c}" style="left:${x}%"></div><div class="lbl ${m.c} ${i%2?'t':'b'}" style="left:clamp(34px,${x}%,calc(100% - 34px))"><b>${m.n}</b><i>${dpx(m.v)}</i><i>${dp>=0?'+':''}${dpc(dp)}</i></div>`});
 h+=`<div class="pxm" style="left:${X(px)}%" title="Prezzo attuale"></div></div><div class="sm mut" style="margin:-2px 0 6px;text-align:center">▮ = prezzo attuale · le percentuali sono la distanza dal prezzo di adesso</div>`;return h}
 function lvLevels(k){const r=k.rec,sw=k.sw,p=sw&&sw.posizioneAperta,d=r.d,L=[];
-if(d){const sg=d.dir=='compra'?1:-1,x=d.ag.uscita||{};L.push({k:'s',v:d.stop,n:'Stop',c:'dn'},{k:'e',v:d.entrata,n:'Entrata',c:'acc'});if(d.tp)L.push({k:'t1',v:d.tp,n:'Take profit',c:'up'});if(x.be)L.push({k:'b',v:d.entrata+sg*d.stopDist,n:'Stop a pareggio da qui',c:'acc'});return L}
+if(d){const sg=d.dir=='compra'?1:-1,x=d.ag.uscita||{};L.push({k:'s',v:d.stop,n:'Stop',c:'dn'},{k:'e',v:d.entrata,n:'Entrata',c:'acc'});if(d.tp)L.push({k:'t1',v:d.tp,n:'Take profit',c:'up'});if(!x.be&&d.stopDist)L.push({k:'r1',v:d.entrata+sg*d.stopDist,n:'+1R (prudente: metà e pareggio)',c:'acc'});if(x.be)L.push({k:'b',v:d.entrata+sg*d.stopDist,n:'Stop a pareggio da qui',c:'acc'});return L}
 if(p){L.push({k:'s',v:p.stop,n:'Stop mobile ora',c:p.stop>=p.entrata?'up':'dn'},{k:'e',v:p.entrata,n:'Ingresso teorico',c:'acc'});const si=p.entrata-sw.stopDist;if(si>0&&si<p.stop&&p.stop>p.entrata)L.push({k:'i',v:si,n:'Stop iniziale',c:'dn'});if(p.R<2)L.push({k:'t1',v:p.tp2R,n:'TP1 +2R',c:'up'});if(p.R<3)L.push({k:'t2',v:p.tp3R,n:'TP2 +3R',c:'up'});return L}
 if(sw){const E=k.px;L.push({k:'s',v:sw.stopIniziale,n:'Stop / trailing',c:'dn'},{k:'e',v:E,n:'Entrata',c:'acc'},{k:'t1',v:sw.tp2R,n:'TP1 +2R',c:'up'},{k:'t2',v:sw.tp3R,n:'TP2 +3R',c:'up'})}return L}
 function lvSpark(a,up){if(!a||a.length<3)return'';const lo=Math.min(...a),hi=Math.max(...a),W=200,H=36,pt=a.map((v,i)=>(i/(a.length-1)*W).toFixed(1)+','+(H-2-(H-4)*(v-lo)/((hi-lo)||1)).toFixed(1)).join(' ');return`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pt}" fill="none" stroke="${up?'var(--up)':'var(--dn)'}" stroke-width="1.8" vector-effect="non-scaling-stroke"/></svg>`}
@@ -867,7 +868,15 @@ const cfAll=PG&&PG.classi?PG.classi.flatMap(c=>(c.confronto||[]).map(q=>({...q,c
 if(cfB)lines.push(`<b>Migliore in assoluto in giornata</b>: ${esc(cfB.nome)} su ${esc(cfB.cn)} con l'uscita classica, ${pc1(cfB.classica.cagr)} l'anno sul periodo mai visto, calo massimo ${pc1(cfB.classica.dd)}${cfB.pareggio?`; con "guadagni o pareggio" la stessa entrata fa ${pc1(cfB.pareggio.cagr)}`:''}.`);
 if(best&&best.verifica.cagr<=0)lines.push('<b>Cosa dicono i dati</b>: spostare lo stop a pareggio dopo +1R non migliora i risultati. Il prezzo spesso torna all\'entrata prima di ripartire, così le operazioni migliori vengono chiuse a zero. Togliere il rischio presto ha un costo: meno operazioni perse a metà, ma anche meno guadagni grandi.');
 $('#scv').innerHTML=lines.length?'<div class="calm" style="margin:0">'+lines.map(l=>'<div style="margin:3px 0">'+l+'</div>').join('')+'</div>':'';
-renderPar();renderFund();renderCop()}
+renderPar();renderFund();renderCop();renderComb()}
+function renderComb(){const el=$('#cmb');if(!el)return;const fb=FD&&FD.strategie?FD.strategie.filter(s=>!s.liquidazioniRischiate).sort((a,b)=>b.cagr/Math.max(.01,-b.maxCalo)-a.cagr/Math.max(.01,-a.maxCalo))[0]:null;
+const cl=PG&&PG.classi?PG.classi.find(c=>c.id=='oroindici'):null,q=cl&&(cl.confronto||[]).find(z=>z.agente=='orb'&&z.classica&&z.classica.cagr>0);
+if(!fb||!q||!q.grafico.classica.length){el.innerHTML='<div class="empty">Servono i risultati di funding e range di apertura.</div>';return}
+const t0=Date.parse(cl.dati.spezzaIl),fc=fb.curva.map(([d,e])=>[Date.parse(d),e]),fAt=t=>{let v=null;for(const p of fc){if(p[0]<=t)v=p[1];else break}return v},f0=fAt(t0)||fc[0][1];
+const oc=[[t0,1000],...q.grafico.classica],pts=[];let peak=0,dd=0;for(const [t,o] of oc){const f=fAt(t);if(!f)continue;const e=500*f/f0+500*o/1000;pts.push([t,e]);peak=Math.max(peak,e);dd=Math.min(dd,e/peak-1)}
+if(pts.length<2){el.innerHTML='';return}const yrs=(pts[pts.length-1][0]-pts[0][0])/(365.25*864e5),cg=Math.pow(pts[pts.length-1][1]/1000,1/yrs)-1;
+el.innerHTML=`<div class="kpis" style="margin:0 0 8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"><div class="kpi"><small>All'anno</small><b class="${cg>0?'up':'dn'}">${pc1(cg)}</b></div><div class="kpi"><small>Calo massimo</small><b class="dn">${pc1(dd)}</b></div><div class="kpi"><small>Da 1.000 €</small><b>${eur(pts[pts.length-1][1])}</b></div></div><canvas class="cht sm" id="cmcv"></canvas><p class="sm mut" style="margin:6px 0 0">Metà capitale nel funding (${esc(fb.nome)}, leva ${fb.leva}) e metà nella rottura del range di apertura su oro e indici (uscita classica, rischio 0,5% per operazione), sul periodo mai visto dal ${cl.dati.spezzaIl}. Le due parti guadagnano per motivi diversi, quindi i cali raramente arrivano insieme.</p>`;
+requestAnimationFrame(()=>chLine($('#cmcv'),pts,{base:1000,fmt:v=>Math.round(v)+' €'}))}
 function renderPar(){const el=$('#pgb');if(!PG||!PG.classi){el.innerHTML='<div class="empty">Risultati in calcolo: la prima prova completa richiede circa mezz\'ora.</div>';return}
 $('#pgc').innerHTML=PG.classi.map(c=>`<button class="${c.id==PGC?'on':''}" data-c="${c.id}">${esc(c.nome)}</button>`).join('');$('#pgc').querySelectorAll('button').forEach(b=>b.onclick=()=>{PGC=b.dataset.c;PGS=0;renderPar()});
 const c=PG.classi.find(z=>z.id==PGC)||PG.classi[0];if(c.errore||!c.setup||!c.setup.length){el.innerHTML='<div class="empty">'+esc(c.errore||'nessun setup')+'</div>';return}
