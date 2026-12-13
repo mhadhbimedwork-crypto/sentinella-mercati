@@ -1,0 +1,29 @@
+name: Metodi a basso rischio
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 1'
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python backtest/funding.py
+        continue-on-error: true
+      - run: node --max-old-space-size=6000 backtest/pareggio.mjs
+        continue-on-error: true
+      - run: node --max-old-space-size=4000 backtest/coppie.mjs
+        continue-on-error: true
+      - run: |
+          git config user.name "sentinella-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add risultati
+          git commit -m "Metodi a basso rischio: funding, guadagni o pareggio, coppie" || echo nulla
+          for i in 1 2 3 4; do git pull --rebase origin main && git push origin main && break; sleep 6; done
