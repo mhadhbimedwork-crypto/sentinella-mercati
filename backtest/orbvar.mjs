@@ -14,7 +14,7 @@ const { prep } = createRequire(import.meta.url)('../docs/dayagents.js');
 const MS = 36e5;
 const MERCATI = [{ s: 'GC=F', src: 'y', nome: 'Oro', c: 0.0004 }, { s: 'SI=F', src: 'y', nome: 'Argento', c: 0.0006 }, { s: '^GSPC', src: 'y', nome: 'S&P 500', c: 0.0003 }, { s: '^NDX', src: 'y', nome: 'Nasdaq 100', c: 0.0003 }, { s: '^GDAXI', src: 'y', nome: 'DAX', c: 0.0003 }];
 const GRID = [];
-for (const mode of ['break', 'fade']) for (const conf of [0, 0.25, 0.5]) for (const stop of ['atr3', 'range']) for (const tp of [0, 1.5, 2, 3]) for (const rev of [0, 1]) for (const trend of ['none', 'e200', 'e480']) GRID.push({ mode, conf, stop, tp, rev, trend });
+for (const mode of ['break']) for (const conf of [0, 0.25, 0.5]) for (const stop of ['atr1', 'atr1.5', 'atr2', 'atr3']) for (const tp of [0, 0.5, 0.75, 1, 1.5, 2, 3]) for (const rev of [0, 1]) for (const trend of ['none', 'e480']) GRID.push({ mode, conf, stop, tp, rev, trend });
 const key = g => [g.mode, g.conf, g.stop, g.tp, g.rev, g.trend].join('|');
 
 function sim(K, g, cost) {
@@ -27,7 +27,7 @@ function sim(K, g, cost) {
     if (pending) {
       if (pos) close(i, K.o[i], 'giro');
       const E = K.o[i], d = pending.d; let SD;
-      if (g.stop === 'atr3') SD = 3 * pending.a; else SD = d > 0 ? E - (rL - 0.1 * pending.a) : (rH + 0.1 * pending.a) - E;
+      if (g.stop.startsWith('atr')) SD = +g.stop.slice(3) * pending.a; else SD = d > 0 ? E - (rL - 0.1 * pending.a) : (rH + 0.1 * pending.a) - E;
       if (SD > 0.3 * pending.a) pos = { d, E, SD, stop: E - d * SD, tp: g.tp ? E + d * g.tp * SD : null, i0: i, rev: pending.rev };
       pending = null
     }
@@ -63,7 +63,7 @@ function stats(T, d0, d1) {
   let cum = 0, peak = 0, dd = 0; const days = {};
   for (const x of L) { cum += x.r; peak = Math.max(peak, cum); dd = Math.min(dd, cum - peak); days[x.day] = (days[x.day] || 0) + x.r }
   const dv = Object.values(days), anni = (d1 - d0) / 365.25;
-  return { n: L.length, giorni: dv.length, wr: +(L.filter(x => x.r > 0).length / L.length).toFixed(3), mediaR: +(cum / L.length).toFixed(3), totR: +cum.toFixed(1), rAnno: +(cum / anni).toFixed(1), ddR: +dd.toFixed(1), giorniPos: +(dv.filter(v => v > 0).length / dv.length).toFixed(3), giri: L.filter(x => x.rev).length, girR: +L.filter(x => x.rev).reduce((s, x) => s + x.r, 0).toFixed(1) }
+  return { n: L.length, giorni: dv.length, wr: +(L.filter(x => x.r > 0).length / L.length).toFixed(3), mediaR: +(cum / L.length).toFixed(3), totR: +cum.toFixed(1), rAnno: +(cum / anni).toFixed(1), ddR: +dd.toFixed(1), giorniPos: +(dv.filter(v => v > 0).length / dv.length).toFixed(3), tpPresi: +(L.filter(x => x.why == 'obiettivo').length / L.length).toFixed(2), stopPresi: +(L.filter(x => x.why == 'stop').length / L.length).toFixed(2), giri: L.filter(x => x.rev).length, girR: +L.filter(x => x.rev).reduce((s, x) => s + x.r, 0).toFixed(1) }
 }
 const out = { at: new Date().toISOString(), mercati: [], log: [] };
 for (const m of MERCATI) {
@@ -76,11 +76,6 @@ fs.mkdirSync('risultati', { recursive: true }); fs.writeFileSync('risultati/orbv
 // riepilogo: per ogni variante, rendimento sul mai visto per mercato e media
 const tab = {};
 for (const m of out.mercati) for (const r of m.risultati) { (tab[r.k] ??= {})[m.nome] = r }
-const base = 'break|0|atr3|3|0|none';
-const scoreIS = k => Object.values(tab[k]).reduce((s, r) => s + r.is.rAnno / Math.max(4, -r.is.ddR), 0);
-const rows = Object.keys(tab).filter(k => tab[k]['Oro']).sort((a, b) => tab[b]['Oro'].is.rAnno / Math.max(4, -tab[b]['Oro'].is.ddR) - tab[a]['Oro'].is.rAnno / Math.max(4, -tab[a]['Oro'].is.ddR));
-const show = (k) => { const o = tab[k]['Oro']; console.log(k.padEnd(30), 'ORO IS', o.is.rAnno, 'R/anno dd', o.is.ddR, '| OOS', o.oos.rAnno, 'R/anno dd', o.oos.ddR, 'n', o.oos.n, 'wr', o.oos.wr, 'giorni+', o.oos.giorniPos, 'giri', o.oos.giri, o.oos.girR, '| costi2', o.oos2.rAnno, '| altri OOS', Object.entries(tab[k]).filter(([n]) => n != 'Oro').map(([n, r]) => n + ':' + r.oos.rAnno).join(' ')) };
-console.log('== BASE'); show(base); show('break|0|atr3|3|1|none');
-console.log('== MIGLIORI SUL PERIODO DI PROVA (ORO)'); for (const k of rows.slice(0, 20)) show(k);
-console.log('== MIGLIORI SU TUTTI I MERCATI (PROVA)'); for (const k of Object.keys(tab).sort((a, b) => scoreIS(b) - scoreIS(a)).slice(0, 10)) show(k);
+console.log('== TABELLA ORO: conferma 0.25, giro, tendenza e480');
+for (const st of ['atr1', 'atr1.5', 'atr2', 'atr3']) for (const tp of [0, 0.5, 0.75, 1, 1.5, 2, 3]) { const k = ['break', 0.25, st, tp, 1, 'e480'].join('|'), o = tab[k]?.['Oro'], ag = tab[k]?.['Argento']; if (o) console.log('ORO IS', st.padEnd(6), 'tp', String(tp).padEnd(4), 'prova', o.is.rAnno, 'dd', o.is.ddR, 'wr', o.is.wr, '| maivisto', o.oos.rAnno, 'dd', o.oos.ddR, 'wr', o.oos.wr, 'tp%', o.oos.tpPresi, 'stop%', o.oos.stopPresi, 'giorni+', o.oos.giorniPos, 'costi2', o.oos2.rAnno, '| argento', ag?.is.rAnno, ag?.oos.rAnno) }
 console.log(out.log);
