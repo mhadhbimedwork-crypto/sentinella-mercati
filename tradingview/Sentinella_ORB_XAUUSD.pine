@@ -51,7 +51,13 @@ var float lvT1 = na
 var float lvT2 = na
 
 if nuovoGiorno
-    rH := na, rL := na, fatto := false, giroFatto := false, primaDir := 0, precSopra := false, precSotto := false
+    rH        := na
+    rL        := na
+    fatto     := false
+    giroFatto := false
+    primaDir  := 0
+    precSopra := false
+    precSotto := false
 
 inRange = h == 0
 if inRange
