@@ -1,35 +1,40 @@
-// Sentinella Mercati — Rottura del range di apertura su XAUUSD, versione 2 (contro le false rotture).
-// Regole provate su dati reali (oro a 1 ora, scelta sul primo 60% dei dati e verifica sul 40% mai visto):
+// Sentinella Mercati — Rottura del range di apertura su XAUUSD, versione 3.
+// Funziona su ogni grafico da 1 ora in giù (1h, 30m, 15m, 5m, 1m): le regole restano quelle provate sull'ora.
 //   1) Range = massimo e minimo della prima ora del giorno UTC (01:00-02:00 in Italia, 02:00-03:00 con l'ora legale).
-//   2) FILTRO DI TENDENZA: si compra solo se il prezzo è sopra la media a 480 ore (circa 20 giorni), si vende solo se è sotto.
-//   3) CONFERMA: la candela da 1 ora deve chiudere oltre il range di almeno 0,25 ATR (non basta sfiorarlo).
-//   4) Dalle 01:00 alle 08:00 UTC vale la prima rottura confermata nella direzione della tendenza. Stop 3 ATR, take profit 3R.
-//   5) GIRO: se dopo l'ingresso il prezzo chiude confermato oltre il lato opposto e anche la tendenza è cambiata, si gira (una volta, entro le 16 UTC).
-//   6) Tutto chiuso a fine giornata UTC.
-// Usare su grafico XAUUSD a 1 ora.
+//   2) Tendenza: si compra solo sopra la media a 480 ore, si vende solo sotto.
+//   3) Conferma: alla chiusura di un'ora il prezzo deve essere oltre il range di almeno 0,5 ATR orari.
+//   4) Segnali dalle 01:00 alle 08:00 UTC. Stop 3 ATR orari.
+//   5) Uscita: metà posizione a +1R (TP1), il resto a +3R (TP2) o a fine giornata UTC.
+//   6) Giro: se il prezzo chiude confermato dall'altra parte e la tendenza è d'accordo, si gira (una volta, entro le 16 UTC).
 //@version=5
-strategy("Sentinella ORB XAUUSD v2", overlay = true, initial_capital = 10000, currency = currency.USD,
+strategy("Sentinella ORB XAUUSD v3", overlay = true, initial_capital = 10000, currency = currency.USD,
      commission_type = strategy.commission.percent, commission_value = 0.02, pyramiding = 0,
-     calc_on_order_fills = true, max_labels_count = 500, max_lines_count = 500)
+     max_labels_count = 500, max_lines_count = 500)
 
 rischio     = input.float(0.5, "Rischio per operazione (%)", minval = 0.05, maxval = 5, step = 0.05)
-conferma    = input.float(0.25, "Conferma: chiusura oltre il range di (ATR)", minval = 0, step = 0.05)
+conferma    = input.float(0.5, "Conferma: chiusura oltre il range di (ATR)", minval = 0, step = 0.05)
+dueCandele  = input.bool(false, "Conferma con due ore consecutive oltre il livello")
 usaTrend    = input.bool(true, "Filtro di tendenza (media mobile)")
 lenTrend    = input.int(480, "Lunghezza della media di tendenza (ore)", minval = 20)
 usaGiro     = input.bool(true, "Giro dopo falsa rottura")
-oraRange    = input.int(0, "Ora di inizio del range (UTC)", minval = 0, maxval = 23)
-durataOre   = input.int(1, "Durata del range (ore)", minval = 1, maxval = 4)
-finestraOre = input.int(8, "Segnali entro (ore dall'inizio del range)", minval = 2, maxval = 20)
+moltStop    = input.float(3.0, "Stop (multipli di ATR 14 orario)", minval = 0.5, step = 0.25)
+usaTP1      = input.bool(true, "TP1: chiudi metà posizione")
+tp1R        = input.float(1.0, "TP1 (multipli del rischio R)", minval = 0.25, step = 0.25)
+tpR         = input.float(3.0, "TP2 (multipli del rischio R)", minval = 0.5, step = 0.25)
+finestraOre = input.int(8, "Segnali entro le ore (UTC)", minval = 2, maxval = 20)
 oraGiro     = input.int(16, "Giro possibile fino alle (UTC)", minval = 2, maxval = 23)
-moltStop    = input.float(3.0, "Stop (multipli di ATR 14)", minval = 0.5, step = 0.25)
-tpR         = input.float(3.0, "Take profit (multipli del rischio R)", minval = 0.5, step = 0.25)
-oraChiusura = input.int(23, "Chiudi tutto alla fine della candela delle (UTC)", minval = 0, maxval = 23)
+
+// ---------- dati orari, uguali su ogni timeframe
+tfSec   = timeframe.in_seconds()
+tfOk    = tfSec <= 3600 and 3600 % tfSec == 0
+eOra    = tfSec == 3600
+[atrH, emaH] = request.security(syminfo.tickerid, "60", [ta.atr(14)[1], ta.ema(close, lenTrend)[1]], lookahead = barmerge.lookahead_on)
+atr     = eOra ? ta.atr(14) : atrH
+media   = eOra ? ta.ema(close, lenTrend) : emaH
+fineOra = eOra or time_close % 3600000 == 0
 
 h           = hour(time, "UTC")
-giorno      = dayofmonth(time, "UTC")
-nuovoGiorno = ta.change(giorno) != 0
-atr         = ta.atr(14)
-media       = ta.ema(close, lenTrend)
+nuovoGiorno = ta.change(dayofmonth(time, "UTC")) != 0
 okCompra    = not usaTrend or close > media
 okVendi     = not usaTrend or close < media
 
@@ -38,64 +43,65 @@ var float rL        = na
 var bool  fatto     = false
 var bool  giroFatto = false
 var int   primaDir  = 0
-var float sd        = na
+var bool  precSopra = false
+var bool  precSotto = false
+var float lvE  = na
+var float lvS  = na
+var float lvT1 = na
+var float lvT2 = na
 
 if nuovoGiorno
-    rH        := na
-    rL        := na
-    fatto     := false
-    giroFatto := false
-    primaDir  := 0
+    rH := na, rL := na, fatto := false, giroFatto := false, primaDir := 0, precSopra := false, precSotto := false
 
-inRange    = h >= oraRange and h < oraRange + durataOre
-inFinestra = h >= oraRange + durataOre and h < oraRange + finestraOre
-ultima     = h == oraChiusura
-
+inRange = h == 0
 if inRange
     rH := na(rH) ? high : math.max(rH, high)
     rL := na(rL) ? low  : math.min(rL, low)
 
-sopra = not na(rH) and close > rH + conferma * atr
-sotto = not na(rL) and close < rL - conferma * atr
+ultima = h == 23 and fineOra
+sopra0 = fineOra and not inRange and not na(rH) and close > rH + conferma * atr
+sotto0 = fineOra and not inRange and not na(rL) and close < rL - conferma * atr
+sopra  = sopra0 and (not dueCandele or precSopra)
+sotto  = sotto0 and (not dueCandele or precSotto)
+if fineOra
+    precSopra := sopra0
+    precSotto := sotto0
 
+inFinestra = h >= 1 and h < finestraOre
 piatto  = strategy.position_size == 0
-segBuy  = inFinestra and not fatto and piatto and sopra and okCompra
-segSell = inFinestra and not fatto and piatto and sotto and okVendi and not segBuy
+segBuy  = tfOk and inFinestra and not fatto and piatto and sopra and okCompra
+segSell = tfOk and inFinestra and not fatto and piatto and sotto and okVendi and not segBuy
 if segBuy or segSell
     fatto    := true
     primaDir := segBuy ? 1 : -1
 
-// giro: la prima rottura è fallita, il prezzo chiude confermato dall'altra parte e la tendenza è d'accordo
-giroBuy  = usaGiro and not giroFatto and primaDir == -1 and not inRange and h < oraGiro and not ultima and sopra and okCompra and strategy.position_size <= 0 and not segSell
-giroSell = usaGiro and not giroFatto and primaDir == 1  and not inRange and h < oraGiro and not ultima and sotto and okVendi  and strategy.position_size >= 0 and not segBuy
+giroBuy  = tfOk and usaGiro and not giroFatto and primaDir == -1 and h < oraGiro and sopra and okCompra and strategy.position_size <= 0 and not segSell
+giroSell = tfOk and usaGiro and not giroFatto and primaDir == 1  and h < oraGiro and sotto and okVendi  and strategy.position_size >= 0 and not segBuy
 if giroBuy or giroSell
     giroFatto := true
 
-sdNuovo = moltStop * atr
-qty     = strategy.equity * rischio / 100 / (sdNuovo * syminfo.pointvalue)
-compra  = segBuy or giroBuy
-vendi   = segSell or giroSell
+sd     = moltStop * atr
+qty    = strategy.equity * rischio / 100 / (sd * syminfo.pointvalue)
+compra = segBuy or giroBuy
+vendi  = segSell or giroSell
+f(x) => str.tostring(x, format.mintick)
 
-if compra
-    sd := sdNuovo
-    strategy.entry("Compra", strategy.long, qty = qty)
-    alert("XAUUSD " + (giroBuy ? "GIRO: chiudi la vendita e " : "") + "COMPRA ▲ a mercato (~" + str.tostring(close, format.mintick) + "). Stop ~" + str.tostring(close - sdNuovo, format.mintick) + ", take profit ~" + str.tostring(close + tpR * sdNuovo, format.mintick) + ". Chiudi entro fine giornata UTC.", alert.freq_once_per_bar_close)
-if vendi
-    sd := sdNuovo
-    strategy.entry("Vendi", strategy.short, qty = qty)
-    alert("XAUUSD " + (giroSell ? "GIRO: chiudi l'acquisto e " : "") + "VENDI ▼ a mercato (~" + str.tostring(close, format.mintick) + "). Stop ~" + str.tostring(close + sdNuovo, format.mintick) + ", take profit ~" + str.tostring(close - tpR * sdNuovo, format.mintick) + ". Chiudi entro fine giornata UTC.", alert.freq_once_per_bar_close)
+if compra or vendi
+    d = compra ? 1 : -1
+    lvE  := close
+    lvS  := close - d * sd
+    lvT1 := close + d * tp1R * sd
+    lvT2 := close + d * tpR * sd
+    id = compra ? "Compra" : "Vendi"
+    strategy.entry(id, compra ? strategy.long : strategy.short, qty = qty)
+    if usaTP1
+        strategy.exit("TP1 " + id, id, qty_percent = 50, limit = lvT1, stop = lvS)
+    strategy.exit("TP2 " + id, id, limit = lvT2, stop = lvS)
+    alert("XAUUSD " + ((giroBuy or giroSell) ? "GIRO: chiudi l'operazione aperta e " : "") + (compra ? "COMPRA ▲" : "VENDI ▼") + " a mercato (~" + f(close) + "). Stop " + f(lvS) + (usaTP1 ? ", TP1 (metà) " + f(lvT1) : "") + ", TP2 " + f(lvT2) + ". Chiudi tutto entro fine giornata UTC.", alert.freq_once_per_bar_close)
 
-// stop e obiettivo calcolati dal prezzo d'ingresso reale
-E = strategy.position_avg_price
-if strategy.position_size > 0
-    strategy.exit("Esci compra", "Compra", stop = E - sd, limit = E + tpR * sd)
-if strategy.position_size < 0
-    strategy.exit("Esci vendi", "Vendi", stop = E + sd, limit = E - tpR * sd)
-
-// chiusura a fine giornata (e, se manca la candela delle 23, alla prima candela del giorno dopo)
-fineGiornata = ultima or (nuovoGiorno and strategy.position_size != 0)
-if fineGiornata and strategy.position_size != 0
-    strategy.close_all(comment = "Fine giornata", immediately = true)
+// chiusura a fine giornata
+if (ultima or nuovoGiorno) and strategy.position_size != 0 and not (compra or vendi)
+    strategy.close_all(comment = "Fine giornata")
     alert("XAUUSD: chiudi la posizione aperta (fine giornata).", alert.freq_once_per_bar_close)
 
 // ---------- grafica
@@ -104,31 +110,31 @@ plot(usaTrend ? media : na, "Media di tendenza", color = color.new(color.blue, 3
 plot(rH, "Massimo del range", color = color.new(color.teal, 0), style = plot.style_linebr, linewidth = 2)
 plot(rL, "Minimo del range",  color = color.new(color.red, 0),  style = plot.style_linebr, linewidth = 2)
 inPos = strategy.position_size != 0
-dir   = math.sign(strategy.position_size)
-plot(inPos ? E : na, "Entrata", color = color.new(color.orange, 0), style = plot.style_linebr)
-plot(inPos ? E - dir * sd : na, "Stop", color = color.new(color.red, 0), style = plot.style_linebr, linewidth = 2)
-plot(inPos ? E + dir * tpR * sd : na, "Take profit", color = color.new(color.green, 0), style = plot.style_linebr, linewidth = 2)
+plot(inPos ? lvE : na, "Entrata", color = color.new(color.orange, 0), style = plot.style_linebr)
+plot(inPos ? lvS : na, "Stop", color = color.new(color.red, 0), style = plot.style_linebr, linewidth = 2)
+plot(inPos and usaTP1 ? lvT1 : na, "TP1", color = color.new(color.green, 30), style = plot.style_linebr)
+plot(inPos ? lvT2 : na, "TP2", color = color.new(color.green, 0), style = plot.style_linebr, linewidth = 2)
 
 if compra
-    label.new(bar_index, low, (giroBuy ? "GIRO → " : "") + "COMPRA ▲\nstop " + str.tostring(close - sdNuovo, format.mintick) + "\nTP " + str.tostring(close + tpR * sdNuovo, format.mintick), style = label.style_label_up, color = color.green, textcolor = color.white, size = size.small)
+    label.new(bar_index, low, ((giroBuy) ? "GIRO → " : "") + "COMPRA ▲\nstop " + f(lvS) + (usaTP1 ? "\nTP1 " + f(lvT1) : "") + "\nTP2 " + f(lvT2), style = label.style_label_up, color = color.green, textcolor = color.white, size = size.small)
 if vendi
-    label.new(bar_index, high, (giroSell ? "GIRO → " : "") + "VENDI ▼\nstop " + str.tostring(close + sdNuovo, format.mintick) + "\nTP " + str.tostring(close - tpR * sdNuovo, format.mintick), style = label.style_label_down, color = color.red, textcolor = color.white, size = size.small)
+    label.new(bar_index, high, ((giroSell) ? "GIRO → " : "") + "VENDI ▼\nstop " + f(lvS) + (usaTP1 ? "\nTP1 " + f(lvT1) : "") + "\nTP2 " + f(lvT2), style = label.style_label_down, color = color.red, textcolor = color.white, size = size.small)
 
 // pannello con lo stato di oggi
 var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 15), border_width = 1)
 if barstate.islast
-    stato = inPos ? (dir > 0 ? "COMPRA aperta" : "VENDI aperta") : fatto ? "Segnale di oggi già dato" : inFinestra ? "In attesa della rottura" : inRange ? "Si sta formando il range" : "Fuori orario: nessun ingresso"
-    table.cell(tb, 0, 0, "Sentinella ORB v2", text_color = color.white)
-    table.cell(tb, 1, 0, timeframe.period == "60" ? "XAUUSD 1h" : "USA IL GRAFICO 1H!", text_color = timeframe.period == "60" ? color.white : color.yellow)
+    stato = not tfOk ? "Timeframe non adatto" : inPos ? (strategy.position_size > 0 ? "COMPRA aperta" : "VENDI aperta") : fatto ? "Segnale di oggi già dato" : inFinestra ? "In attesa della rottura" : inRange ? "Si sta formando il range" : "Fuori orario: nessun ingresso"
+    table.cell(tb, 0, 0, "Sentinella ORB v3", text_color = color.white)
+    table.cell(tb, 1, 0, tfOk ? "grafico " + timeframe.period + " ok" : "USA 1h O MENO!", text_color = tfOk ? color.white : color.yellow)
     table.cell(tb, 0, 1, "Stato", text_color = color.gray)
     table.cell(tb, 1, 1, stato, text_color = color.white)
     table.cell(tb, 0, 2, "Tendenza: oggi solo", text_color = color.gray)
     table.cell(tb, 1, 2, not usaTrend ? "compra e vendi" : close > media ? "COMPRA ▲" : "VENDI ▼", text_color = not usaTrend ? color.white : close > media ? color.teal : color.red)
-    table.cell(tb, 0, 3, "Compra se chiude sopra", text_color = color.gray)
-    table.cell(tb, 1, 3, na(rH) ? "-" : str.tostring(rH + conferma * atr, format.mintick), text_color = color.teal)
-    table.cell(tb, 0, 4, "Vendi se chiude sotto", text_color = color.gray)
-    table.cell(tb, 1, 4, na(rL) ? "-" : str.tostring(rL - conferma * atr, format.mintick), text_color = color.red)
+    table.cell(tb, 0, 3, "Compra se l'ora chiude sopra", text_color = color.gray)
+    table.cell(tb, 1, 3, na(rH) ? "-" : f(rH + conferma * atr), text_color = color.teal)
+    table.cell(tb, 0, 4, "Vendi se l'ora chiude sotto", text_color = color.gray)
+    table.cell(tb, 1, 4, na(rL) ? "-" : f(rL - conferma * atr), text_color = color.red)
     table.cell(tb, 0, 5, "Stop se entri ora", text_color = color.gray)
-    table.cell(tb, 1, 5, str.tostring(sdNuovo, format.mintick) + " $", text_color = color.white)
+    table.cell(tb, 1, 5, f(sd) + " $", text_color = color.white)
     table.cell(tb, 0, 6, "Quantità (oz)", text_color = color.gray)
     table.cell(tb, 1, 6, str.tostring(qty, "#.##"), text_color = color.white)
