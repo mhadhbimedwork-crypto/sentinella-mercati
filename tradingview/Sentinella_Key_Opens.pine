@@ -1,0 +1,139 @@
+// Sentinella Key Opens — prezzi di apertura chiave della giornata di New York.
+// Livelli: Mezzanotte (vera apertura del giorno), 8:30, 9:30 e 10:00, ora di New York (ora legale gestita in automatico).
+// In Italia corrispondono di norma a 06:00, 14:30, 15:30 e 16:00.
+// Dalle 10:00 accanto a ogni livello compare la probabilità STORICA che il prezzo lo tocchi entro fine sessione,
+// calcolata sui giorni presenti nel grafico e scelta in base a quanto il prezzo è lontano dal livello
+// (distanza divisa per l'escursione della giornata fino alle 10:00). Si aggiorna quando il prezzo si avvicina.
+// Usare su grafici da 30 minuti in giù, così le aperture delle 8:30 e 9:30 sono esatte.
+//@version=5
+indicator("Sentinella Key Opens", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+tz        = input.string("America/New_York", "Fuso orario dei livelli")
+fineH     = input.int(16, "Fine sessione per le statistiche (ora del fuso)", minval = 11, maxval = 23)
+minCasi   = input.int(10, "Casi minimi per mostrare una probabilità", minval = 3)
+storico   = input.bool(false, "Lascia sul grafico i livelli dei giorni passati")
+mostraRea = input.bool(true, "Segna le reazioni sui livelli (corpo forte e volume alto)")
+
+mins   = hour(time, tz) * 60 + minute(time, tz)
+nuovoG = ta.change(dayofmonth(time, tz)) != 0
+prevM  = nuovoG ? -1 : nz(mins[1], -1)
+volMed = ta.sma(volume, 20)
+
+var string[] nomi   = array.from("Mezzanotte", "8:30", "9:30", "10:00")
+var int[]    orari  = array.from(0, 510, 570, 600)
+var color[]  colori = array.from(color.gray, color.orange, color.blue, color.purple)
+var float[]  lv     = array.new_float(4, na)
+var line[]   ln     = array.new_line(4, na)
+var label[]  lb     = array.new_label(4, na)
+
+// statistiche: 3 livelli (mezzanotte, 8:30, 9:30) x 4 fasce di distanza
+var int[]  casi    = array.new_int(12, 0)
+var int[]  presi   = array.new_int(12, 0)
+var int[]  fascia  = array.new_int(3, -1)
+var bool[] toccato = array.new_bool(3, false)
+var bool   attivo  = false
+var float  esc10   = na
+var float  gH      = na
+var float  gL      = na
+
+fFascia(d, esc) =>
+    r = d / esc
+    r < 0.25 ? 0 : r < 0.5 ? 1 : r < 1 ? 2 : 3
+
+// 1) chiusura della sessione precedente: aggiorna le statistiche
+if attivo and (nuovoG or mins >= fineH * 60)
+    for j = 0 to 2
+        b = array.get(fascia, j)
+        if b >= 0
+            ix = j * 4 + b
+            array.set(casi, ix, array.get(casi, ix) + 1)
+            if array.get(toccato, j)
+                array.set(presi, ix, array.get(presi, ix) + 1)
+    attivo := false
+
+// 2) nuovo giorno: azzera i livelli
+if nuovoG
+    for k = 0 to 3
+        if not storico
+            line.delete(array.get(ln, k))
+        label.delete(array.get(lb, k))
+        array.set(lv, k, na)
+        array.set(ln, k, na)
+        array.set(lb, k, na)
+    gH := high
+    gL := low
+else
+    gH := na(gH) ? high : math.max(gH, high)
+    gL := na(gL) ? low : math.min(gL, low)
+
+// 3) cattura dei livelli alla prima candela che parte all'orario (o subito dopo)
+for k = 0 to 3
+    t = array.get(orari, k)
+    if na(array.get(lv, k)) and mins >= t and prevM < t
+        array.set(lv, k, open)
+        array.set(ln, k, line.new(bar_index, open, bar_index + 10, open, color = array.get(colori, k), style = line.style_dotted, width = 2))
+        array.set(lb, k, label.new(bar_index + 10, open, array.get(nomi, k), style = label.style_label_left, color = color.new(array.get(colori, k), 80), textcolor = array.get(colori, k), size = size.small))
+        if k == 3
+            esc10 := math.max(gH - gL, syminfo.mintick)
+            for j = 0 to 2
+                v = array.get(lv, j)
+                array.set(fascia, j, na(v) ? -1 : fFascia(math.abs(open - v), esc10))
+                array.set(toccato, j, false)
+            attivo := true
+
+// 4) durante la sessione: segna i livelli toccati
+if attivo
+    for j = 0 to 2
+        v = array.get(lv, j)
+        if not na(v) and low <= v and high >= v
+            array.set(toccato, j, true)
+
+// 5) aggiorna linee, etichette e probabilità
+float  migliorP = na
+string migliorT = "-"
+for k = 0 to 3
+    v = array.get(lv, k)
+    if not na(v)
+        line.set_x2(array.get(ln, k), bar_index + 10)
+        txt = array.get(nomi, k) + "  " + str.tostring(v, format.mintick)
+        if k < 3 and attivo
+            if array.get(toccato, k)
+                txt += "  ✓ toccato"
+            else
+                ix = k * 4 + fFascia(math.abs(close - v), esc10)
+                n  = array.get(casi, ix)
+                if n >= minCasi
+                    p = 100.0 * array.get(presi, ix) / n
+                    txt += "  " + str.tostring(p, "#") + "% (" + str.tostring(n) + " casi)"
+                    if na(migliorP) or p > migliorP
+                        migliorP := p
+                        migliorT := array.get(nomi, k) + (v > close ? " ▲ " : " ▼ ") + str.tostring(p, "#") + "%"
+                else
+                    txt += "  pochi dati"
+        label.set_x(array.get(lb, k), bar_index + 10)
+        label.set_text(array.get(lb, k), txt)
+
+// 6) reazioni: la candela tocca un livello, chiude dalla parte opposta con corpo forte e volume sopra la media
+bool reaSu = false
+bool reaGiu = false
+corpoForte = math.abs(close - open) >= 0.6 * (high - low) and (na(volMed) or volMed == 0 or volume > volMed)
+for k = 0 to 3
+    v = array.get(lv, k)
+    if not na(v) and low <= v and high >= v and corpoForte
+        if close > v and close > open
+            reaSu := true
+        if close < v and close < open
+            reaGiu := true
+plotshape(mostraRea and reaSu, "Reazione al rialzo", shape.triangleup, location.belowbar, color.new(color.teal, 0), size = size.tiny)
+plotshape(mostraRea and reaGiu, "Reazione al ribasso", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.tiny)
+
+// 7) pannello
+var table tb = table.new(position.top_right, 2, 3, bgcolor = color.new(color.black, 15), border_width = 1)
+if barstate.islast
+    tfOk = timeframe.in_seconds() <= 1800
+    table.cell(tb, 0, 0, "Key Opens (New York)", text_color = color.white)
+    table.cell(tb, 1, 0, tfOk ? "grafico ok" : "USA 30m O MENO", text_color = tfOk ? color.white : color.yellow)
+    table.cell(tb, 0, 1, "Stato", text_color = color.gray)
+    table.cell(tb, 1, 1, attivo ? "Sessione in corso" : na(array.get(lv, 3)) ? "In attesa delle 10:00" : "Sessione chiusa", text_color = color.white)
+    table.cell(tb, 0, 2, "Livello più probabile", text_color = color.gray)
+    table.cell(tb, 1, 2, attivo ? migliorT : "-", text_color = color.white)
